@@ -36,6 +36,17 @@ class ZimbraNotFoundError(ZimbraMCPError):
     pass
 
 
+class ZimbraReauthRequiredError(ZimbraMCPError):
+    """The user's Zimbra session is gone and only an interactive login can restore it.
+
+    Raised in multi-user mode when no session is stored for the caller or the
+    stored one expired and cannot be renewed silently. The message points at
+    the server's re-login page; never ask for passwords or codes in chat.
+    """
+
+    pass
+
+
 class ZimbraOperationError(ZimbraMCPError):
     """Error during a Zimbra operation."""
 

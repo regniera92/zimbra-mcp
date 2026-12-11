@@ -3,6 +3,7 @@
 import pytest
 
 from tests.conftest import capture_tools
+from zimbra_mcp.errors import ZimbraReauthRequiredError
 from zimbra_mcp.tools.auth import register_auth_tools
 
 
@@ -26,3 +27,29 @@ class TestAuthenticate:
         assert tools["zimbra_auth_status"]()["authenticated"] is True
         client.disconnect()
         assert tools["zimbra_auth_status"]()["authenticated"] is False
+
+    def test_authenticate_can_be_excluded(self, connected_client):
+        tools = capture_tools(register_auth_tools, connected_client, False)
+        assert "zimbra_authenticate" not in tools
+        assert "zimbra_auth_status" in tools
+
+
+class BrokenClient:
+    """Stands in for a per-user proxy without a session."""
+
+    config = None
+
+    @property
+    def is_connected(self):
+        raise ZimbraReauthRequiredError("no session stored")
+
+
+class TestStatusWithoutSession:
+    def test_status_reports_error_instead_of_raising(self):
+        tools = capture_tools(register_auth_tools, BrokenClient(), False)
+        result = tools["zimbra_auth_status"]()
+        assert result == {
+            "authenticated": False,
+            "user": None,
+            "error": "no session stored",
+        }

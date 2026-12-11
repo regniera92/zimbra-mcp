@@ -10,8 +10,11 @@ from dotenv import load_dotenv
 _TRUE_VALUES = ("true", "1", "yes")
 
 
-def _env_flag(name: str) -> bool:
-    return os.getenv(name, "").lower() in _TRUE_VALUES
+def _env_flag(name: str, default: bool = False) -> bool:
+    raw = os.getenv(name)
+    if raw is None or raw == "":
+        return default
+    return raw.lower() in _TRUE_VALUES
 
 
 def _env_int(name: str, default: int) -> int:
@@ -41,6 +44,13 @@ class ZimbraConfig:
     download_dir: Path | None = None
     max_attachment_bytes: int = 50 * 1024 * 1024
     allow_insecure_http: bool = False
+    multi_user: bool = False
+    host: str = "127.0.0.1"
+    port: int = 8000
+    public_url: str | None = None
+    state_dir: Path | None = None
+    store_passwords: bool = True
+    access_token_ttl: int = 3600
 
     def __post_init__(self) -> None:
         parts = urlsplit(self.url)
@@ -53,6 +63,22 @@ class ZimbraConfig:
             )
         if self.download_dir is not None:
             self.download_dir = Path(self.download_dir).expanduser().resolve()
+        if self.multi_user:
+            if not self.public_url:
+                raise ValueError("ZIMBRA_PUBLIC_URL not defined (required in multi-user mode)")
+            self.public_url = self.public_url.rstrip("/")
+            public = urlsplit(self.public_url)
+            if public.scheme not in ("https", "http") or not public.netloc:
+                raise ValueError(f"ZIMBRA_PUBLIC_URL must be an http(s) URL, got {self.public_url!r}")
+            if public.scheme == "http" and public.hostname not in ("localhost", "127.0.0.1"):
+                raise ValueError(
+                    "ZIMBRA_PUBLIC_URL uses plain HTTP on a non-local host: OAuth discovery and the "
+                    "Zimbra login page would travel unencrypted. Use https:// or a localhost URL."
+                )
+            if not 0 < self.port < 65536:
+                raise ValueError(f"ZIMBRA_PORT must be a valid port, got {self.port}")
+        if self.state_dir is not None:
+            self.state_dir = Path(self.state_dir).expanduser().resolve()
 
     @property
     def base_url(self) -> str:
@@ -65,23 +91,28 @@ class ZimbraConfig:
         """Load configuration from environment variables."""
         load_dotenv()
 
+        multi_user = _env_flag("ZIMBRA_MULTI_USER")
         url = os.getenv("ZIMBRA_URL")
         user = os.getenv("ZIMBRA_USER")
         password = os.getenv("ZIMBRA_PASSWORD")
 
         if not url:
             raise ValueError("ZIMBRA_URL not defined")
-        if not user:
-            raise ValueError("ZIMBRA_USER not defined")
-        if not password:
-            raise ValueError("ZIMBRA_PASSWORD not defined")
+        if not multi_user:
+            if not user:
+                raise ValueError("ZIMBRA_USER not defined")
+            if not password:
+                raise ValueError("ZIMBRA_PASSWORD not defined")
 
         download_dir = os.getenv("ZIMBRA_DOWNLOAD_DIR")
+        state_dir = os.getenv("ZIMBRA_STATE_DIR")
+        if state_dir is None and multi_user:
+            state_dir = str(Path.home() / ".local" / "share" / "zimbra-mcp")
 
         return cls(
             url=url,
-            user=user,
-            password=password,
+            user=user or "",
+            password=password or "",
             timeout=_env_int("ZIMBRA_TIMEOUT", 30),
             enable_send=_env_flag("ZIMBRA_ENABLE_SEND"),
             enable_hard_delete=_env_flag("ZIMBRA_ENABLE_HARD_DELETE"),
@@ -89,4 +120,11 @@ class ZimbraConfig:
             download_dir=Path(download_dir) if download_dir else None,
             max_attachment_bytes=_env_int("ZIMBRA_MAX_ATTACHMENT_MB", 50) * 1024 * 1024,
             allow_insecure_http=_env_flag("ZIMBRA_ALLOW_INSECURE_HTTP"),
+            multi_user=multi_user,
+            host=os.getenv("ZIMBRA_HOST", "127.0.0.1"),
+            port=_env_int("ZIMBRA_PORT", 8000),
+            public_url=os.getenv("ZIMBRA_PUBLIC_URL"),
+            state_dir=Path(state_dir) if state_dir else None,
+            store_passwords=_env_flag("ZIMBRA_STORE_PASSWORDS", default=True),
+            access_token_ttl=_env_int("ZIMBRA_ACCESS_TOKEN_TTL", 3600),
         )

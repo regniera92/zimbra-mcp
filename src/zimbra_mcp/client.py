@@ -2,6 +2,7 @@
 
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from typing import Any
 
 from pythonzimbra.communication import Communication
@@ -42,15 +43,33 @@ def _body_part(body: str, body_html: str | None) -> dict[str, Any]:
 class ZimbraClient:
     """Client for the Zimbra SOAP API."""
 
-    def __init__(self, config: ZimbraConfig):
+    def __init__(self, config: ZimbraConfig, on_token: Callable[[str], None] | None = None):
         """Initialize the Zimbra client.
 
         Args:
             config: Zimbra connection configuration
+            on_token: Called with the new session token after every successful
+                authentication; used by the multi-user registry to persist it.
         """
         self.config = config
         self._comm: Communication | None = None
         self._token: str | None = None
+        self._on_token = on_token
+
+    @property
+    def session_token(self) -> str | None:
+        """The current Zimbra session token, if any."""
+        return self._token
+
+    def attach_token(self, token: str) -> None:
+        """Adopt an existing Zimbra session token instead of authenticating.
+
+        The token is used as-is; when the server rejects it the next request
+        re-authenticates with the configured password.
+        """
+        if self._comm is None:
+            self._comm = Communication(self.config.url, timeout=self.config.timeout)
+        self._token = token
 
     def connect(self) -> None:
         """Establish a connection and authenticate without a 2FA code.
@@ -117,6 +136,8 @@ class ZimbraClient:
                 raise ZimbraAuthError("Zimbra authentication failed: no auth token returned")
 
             self._token = token
+            if self._on_token is not None:
+                self._on_token(token)
 
         except (ZimbraAuthError, ZimbraTwoFactorRequiredError):
             raise

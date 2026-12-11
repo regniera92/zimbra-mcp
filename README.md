@@ -35,8 +35,8 @@ ZIMBRA_ENABLE_SEND=false
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `ZIMBRA_URL` | Zimbra SOAP endpoint URL | (required) |
-| `ZIMBRA_USER` | Zimbra account email | (required) |
-| `ZIMBRA_PASSWORD` | Zimbra account password | (required) |
+| `ZIMBRA_USER` | Zimbra account email | (required, single-user mode) |
+| `ZIMBRA_PASSWORD` | Zimbra account password | (required, single-user mode) |
 | `ZIMBRA_TIMEOUT` | Request timeout in seconds (SOAP, auth and downloads) | `30` |
 | `ZIMBRA_ENABLE_SEND` | Enable `send_email` tool (`true`/`1`/`yes`) | `false` |
 | `ZIMBRA_ENABLE_HARD_DELETE` | Allow permanent deletion of emails/contacts (`hard_delete=True`) | `false` |
@@ -44,6 +44,10 @@ ZIMBRA_ENABLE_SEND=false
 | `ZIMBRA_DOWNLOAD_DIR` | When set, the only directory `download_attachment` may write into | (unset) |
 | `ZIMBRA_MAX_ATTACHMENT_MB` | Maximum attachment size downloaded | `50` |
 | `ZIMBRA_ALLOW_INSECURE_HTTP` | Accept a plain `http://` `ZIMBRA_URL` (credentials sent unencrypted) | `false` |
+
+Multi-user mode adds: `ZIMBRA_MULTI_USER`, `ZIMBRA_PUBLIC_URL`, `ZIMBRA_HOST`, `ZIMBRA_PORT`,
+`ZIMBRA_STATE_DIR`, `ZIMBRA_STATE_KEY`, `ZIMBRA_STORE_PASSWORDS`, `ZIMBRA_ACCESS_TOKEN_TTL`
+(see [Multi-user mode](#multi-user-mode-open-web-ui)).
 
 ## Usage
 
@@ -58,6 +62,92 @@ uv run zimbra-mcp
 ```bash
 mcp dev src/zimbra_mcp/server.py
 ```
+
+## Multi-user mode (Open Web UI)
+
+By default the server runs in single-user mode over stdio: one Zimbra account from the
+environment, shared by whoever connects. In **multi-user mode** it serves **Streamable HTTP**
+with an **OAuth 2.1** authorization server, so every Open Web UI user signs in with **their own
+Zimbra account** and each tool call runs against that user's own mailbox, calendar and contacts.
+
+```
+Open Web UI user --(OAuth 2.1 sign-in)--> Zimbra login page --> Zimbra SOAP AuthRequest
+        |                                                                |
+        |                                                        Zimbra session token
+        v                                                                v
+  Bearer token on every tool call  --->  per-user ZimbraClient (cached, persisted)
+```
+
+How it works:
+
+1. The admin adds this server once in Open Web UI as an **MCP (Streamable HTTP)** connection with
+   **OAuth 2.1** auth. Open Web UI registers itself as an OAuth client (dynamic client
+   registration) and discovers the endpoints automatically.
+2. The first time a user enables the tool in a chat, their browser opens the server's **Zimbra
+   login page**. They enter their Zimbra email, password and (when the account requires it) a
+   current 2FA code. The credentials go only to this server, which validates them against Zimbra
+   and never passes them to the model or the chat.
+3. The server issues OAuth tokens bound to that user. On every later tool call Open Web UI sends
+   the user's bearer token; the server resolves it to that user's own Zimbra session. There is no
+   tool parameter that could act as another user.
+4. Sessions survive restarts: the Zimbra token (and, when `ZIMBRA_STORE_PASSWORDS=true`, the
+   password) is stored encrypted in a local SQLite database, so an expired Zimbra session is
+   renewed silently. When renewal is impossible (2FA accounts, or `ZIMBRA_STORE_PASSWORDS=false`),
+   tools return the server's `/relogin` URL and the user signs in again in their browser.
+
+### Configuration
+
+```env
+ZIMBRA_MULTI_USER=true
+ZIMBRA_URL=https://zimbra.example.com/service/soap
+ZIMBRA_PUBLIC_URL=https://zimbra-mcp.example.com
+ZIMBRA_HOST=0.0.0.0
+ZIMBRA_PORT=8000
+```
+
+| Variable | Description | Default |
+|----------|-------------|---------|
+| `ZIMBRA_MULTI_USER` | Enable HTTP + OAuth multi-user mode | `false` |
+| `ZIMBRA_PUBLIC_URL` | Public base URL of this server, reachable from both the users' browsers and the Open Web UI backend. `https://` is required except for localhost. Used as the OAuth issuer and to build the login URLs | (required) |
+| `ZIMBRA_HOST` / `ZIMBRA_PORT` | Listen address | `127.0.0.1` / `8000` |
+| `ZIMBRA_STATE_DIR` | Where the encrypted SQLite state and the encryption key live | `~/.local/share/zimbra-mcp` |
+| `ZIMBRA_STATE_KEY` | Fernet key for the state database; generated into `ZIMBRA_STATE_DIR/key` (mode 0600) when unset | (auto) |
+| `ZIMBRA_STORE_PASSWORDS` | Keep the Zimbra password (encrypted) for silent re-authentication after session expiry | `true` |
+| `ZIMBRA_ACCESS_TOKEN_TTL` | OAuth access token lifetime in seconds | `3600` |
+
+`ZIMBRA_USER` and `ZIMBRA_PASSWORD` are not used in this mode. The safety flags
+(`ZIMBRA_ENABLE_SEND`, `ZIMBRA_ENABLE_HARD_DELETE`, `ZIMBRA_ENABLE_FILTERS`,
+`ZIMBRA_DOWNLOAD_DIR`, `ZIMBRA_MAX_ATTACHMENT_MB`) apply to every user.
+
+### Open Web UI setup
+
+Prerequisites: a stable `WEBUI_SECRET_KEY` (OAuth tokens cannot be decrypted after a restart
+without it) and `WEBUI_URL` set to the address users reach Open Web UI at (the OAuth redirect URI
+is built from it).
+
+1. **Admin > Settings > Integrations > Tools**: click **+** and choose **MCP**.
+2. **Type**: MCP (Streamable HTTP). **URL**: the server's endpoint, e.g.
+   `https://zimbra-mcp.example.com/mcp` (or `http://host.docker.internal:8000/mcp` from Docker).
+3. **Auth**: OAuth 2.1 (dynamic client registration). Click **Register Client**, then **Save**.
+4. Users enable the tool from the **+** menu in a chat; the first enablement opens the Zimbra
+   login page. The granted access is stored against their Open Web UI account only.
+
+Note: OAuth 2.1 tools cannot be set as *default* tools on a model (the browser sign-in cannot run
+mid-completion); users enable them per chat. Token refresh is automatic afterwards.
+
+### Security notes
+
+- **Keep the server off the public internet** unless you want anyone to reach the login page:
+  expose it only to the Open Web UI backend and the users' browsers (reverse proxy with TLS).
+- The state database holds every user's Zimbra session token (and password when
+  `ZIMBRA_STORE_PASSWORDS=true`), encrypted with the key in `ZIMBRA_STATE_DIR/key` or
+  `ZIMBRA_STATE_KEY`. Back it up and protect it like a password store; losing the key loses the
+  sessions (users simply sign in again).
+- Passwords and 2FA codes are collected by the login page only: they never appear in tool
+  arguments, chat transcripts, logs or `repr()`. The `zimbra_authenticate` tool is not registered
+  in multi-user mode for that reason.
+- Each user's tools run against their own Zimbra session; Zimbra itself enforces what that account
+  may read or change.
 
 ## Available Tools
 
@@ -274,10 +364,16 @@ zimbra-mcp/
 ├── src/
 │   └── zimbra_mcp/
 │       ├── __init__.py
-│       ├── server.py          # FastMCP entry point
+│       ├── server.py          # FastMCP entry point (single-user stdio + multi-user HTTP)
 │       ├── config.py          # Configuration
 │       ├── client.py          # Zimbra SOAP client
 │       ├── errors.py          # Exceptions
+│       ├── crypto.py          # State encryption (multi-user)
+│       ├── state.py           # Encrypted SQLite state (multi-user)
+│       ├── oauth_provider.py  # OAuth 2.1 authorization server (multi-user)
+│       ├── login.py           # Zimbra login pages (multi-user)
+│       ├── user_sessions.py   # Per-user session registry and client proxy (multi-user)
+│       ├── toolshim.py        # Threaded tool registrar (multi-user)
 │       └── tools/
 │           ├── __init__.py
 │           ├── auth.py        # Two-factor login tools
@@ -291,6 +387,12 @@ zimbra-mcp/
     ├── test_config.py
     ├── test_errors.py
     ├── test_client.py
+    ├── test_crypto.py         # Multi-user
+    ├── test_state.py          # Multi-user
+    ├── test_oauth_provider.py # Multi-user
+    ├── test_login.py          # Multi-user
+    ├── test_user_sessions.py  # Multi-user
+    ├── test_toolshim.py       # Multi-user
     └── tools/
         ├── test_auth.py
         ├── test_emails.py

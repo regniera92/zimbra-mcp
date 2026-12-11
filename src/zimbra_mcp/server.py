@@ -2,9 +2,11 @@
 
 import logging
 from contextlib import asynccontextmanager
-from typing import AsyncIterator
+from typing import AsyncIterator, cast
 
+from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions
 from mcp.server.fastmcp import FastMCP
+from pydantic import AnyHttpUrl
 
 from zimbra_mcp.client import ZimbraClient
 from zimbra_mcp.config import ZimbraConfig
@@ -20,6 +22,13 @@ from zimbra_mcp.tools import (
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
+
+_MULTI_USER_INSTRUCTIONS = (
+    "MCP Server for Zimbra - Email, tag, calendar, and contact management. "
+    "Each user is signed in with their own Zimbra account through Open Web UI. "
+    "When a tool reports that the user must sign in again, give them the URL it "
+    "provides and never ask for passwords or 2FA codes in chat."
+)
 
 
 @asynccontextmanager
@@ -68,9 +77,79 @@ mcp = FastMCP(
 )
 
 
+def build_multi_user_server(config: ZimbraConfig) -> FastMCP:
+    """Build the multi-user server: Streamable HTTP, OAuth 2.1, per-user sessions.
+
+    Each Open Web UI user signs in through the Zimbra login page; tool calls
+    then run against that user's own Zimbra session.
+    """
+    from zimbra_mcp.crypto import load_or_create_encryption
+    from zimbra_mcp.login import register_login_routes
+    from zimbra_mcp.oauth_provider import ZimbraOAuthProvider
+    from zimbra_mcp.state import StateStore
+    from zimbra_mcp.toolshim import ThreadedToolRegistrar
+    from zimbra_mcp.user_sessions import PerUserClientProxy, UserSessionRegistry
+
+    state_dir = config.state_dir
+    if state_dir is None:
+        raise ValueError("state_dir is required in multi-user mode")
+    state = StateStore(state_dir / "state.db", load_or_create_encryption(state_dir))
+    registry = UserSessionRegistry(config, state)
+    provider = ZimbraOAuthProvider(config, state, registry, access_token_ttl=config.access_token_ttl)
+
+    @asynccontextmanager
+    async def multi_user_lifespan(mcp: FastMCP) -> AsyncIterator[dict]:
+        logger.info("Starting multi-user Zimbra MCP server...")
+        try:
+            yield {}
+        finally:
+            registry.shutdown()
+            state.close()
+            logger.info("Multi-user Zimbra MCP server stopped")
+
+    server = FastMCP(
+        "zimbra-mcp",
+        instructions=_MULTI_USER_INSTRUCTIONS,
+        lifespan=multi_user_lifespan,
+        auth_server_provider=provider,
+        auth=AuthSettings(
+            issuer_url=AnyHttpUrl(config.public_url or "http://localhost"),
+            resource_server_url=AnyHttpUrl(f"{config.public_url}/mcp"),
+            client_registration_options=ClientRegistrationOptions(enabled=True),
+            validate_token_resource=True,
+        ),
+    )
+
+    threaded = ThreadedToolRegistrar(server)
+    proxy = cast(ZimbraClient, PerUserClientProxy(registry))
+    register_email_tools(threaded, proxy, config)
+    register_tag_tools(threaded, proxy)
+    register_calendar_tools(threaded, proxy)
+    register_contact_tools(threaded, proxy)
+    register_auth_tools(threaded, proxy, include_authenticate=False)
+    register_filter_tools(threaded, proxy, config)
+    register_login_routes(server, provider, config, registry)
+    logger.info("Tools registered for multi-user mode: emails, tags, calendar, contacts, auth, filters")
+
+    return server
+
+
+def run_multi_user(config: ZimbraConfig) -> None:
+    """Serve the multi-user MCP server over Streamable HTTP."""
+    import uvicorn
+
+    server = build_multi_user_server(config)
+    logger.info(f"Serving multi-user MCP server on {config.host}:{config.port} (public URL {config.public_url})")
+    uvicorn.run(server.streamable_http_app(), host=config.host, port=config.port)
+
+
 def main() -> None:
     """Main entry point."""
-    mcp.run()
+    config = ZimbraConfig.from_env()
+    if config.multi_user:
+        run_multi_user(config)
+    else:
+        mcp.run()
 
 
 if __name__ == "__main__":

@@ -117,6 +117,52 @@ class TestConnection:
         assert not c.is_connected
 
 
+class TestTokenManagement:
+    @patch("zimbra_mcp.client.Communication")
+    def test_attach_token_skips_auth(self, mock_comm_cls, config):
+        client = ZimbraClient(config)
+
+        client.attach_token("existing-token")
+
+        assert client.session_token == "existing-token"
+        assert client.is_connected
+        mock_comm_cls.assert_called_once_with(config.url, timeout=config.timeout)
+
+    def test_session_token_none_by_default(self, config):
+        assert ZimbraClient(config).session_token is None
+
+    @patch("zimbra_mcp.client.Communication")
+    def test_on_token_fires_on_successful_auth(self, mock_comm_cls, config):
+        seen = []
+        client = ZimbraClient(config, on_token=seen.append)
+        comm = mock_comm_cls.return_value
+        comm.gen_request.return_value = MagicMock()
+        response = MagicMock()
+        response.is_fault.return_value = False
+        response.get_response.return_value = {"AuthResponse": {"authToken": "fresh"}}
+        comm.send_request.return_value = response
+
+        client.connect()
+
+        assert seen == ["fresh"]
+
+    @patch("zimbra_mcp.client.Communication")
+    def test_on_token_not_fired_on_failure(self, mock_comm_cls, config):
+        seen = []
+        client = ZimbraClient(config, on_token=seen.append)
+        comm = mock_comm_cls.return_value
+        comm.gen_request.return_value = MagicMock()
+        response = MagicMock()
+        response.is_fault.return_value = True
+        response.get_response.return_value = {"Fault": {"Reason": {"Text": "bad creds"}}}
+        comm.send_request.return_value = response
+
+        with pytest.raises(ZimbraAuthError):
+            client.connect()
+
+        assert seen == []
+
+
 class TestRequest:
     def test_request_success(self, connected_client):
         resp = _make_ok_response("TestResponse", {"data": "ok"})

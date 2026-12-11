@@ -1,5 +1,6 @@
 """Tests for ZimbraConfig."""
 
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -156,3 +157,81 @@ class TestConfigSecurity:
         monkeypatch.setenv("ZIMBRA_TIMEOUT", "abc")
         with pytest.raises(ValueError, match="ZIMBRA_TIMEOUT"):
             ZimbraConfig.from_env()
+
+
+class TestMultiUserConfig:
+    @patch("zimbra_mcp.config.load_dotenv")
+    def test_multi_user_without_credentials(self, _mock_dotenv, monkeypatch):
+        monkeypatch.setenv("ZIMBRA_URL", "https://z.test/service/soap")
+        monkeypatch.setenv("ZIMBRA_MULTI_USER", "true")
+        monkeypatch.setenv("ZIMBRA_PUBLIC_URL", "https://mcp.test")
+        monkeypatch.delenv("ZIMBRA_USER", raising=False)
+        monkeypatch.delenv("ZIMBRA_PASSWORD", raising=False)
+        monkeypatch.delenv("ZIMBRA_STATE_DIR", raising=False)
+
+        cfg = ZimbraConfig.from_env()
+
+        assert cfg.multi_user is True
+        assert cfg.user == ""
+        assert cfg.password == ""
+        assert cfg.public_url == "https://mcp.test"
+        assert cfg.host == "127.0.0.1"
+        assert cfg.port == 8000
+        assert cfg.state_dir == (Path.home() / ".local" / "share" / "zimbra-mcp").resolve()
+        assert cfg.store_passwords is True
+        assert cfg.access_token_ttl == 3600
+
+    @patch("zimbra_mcp.config.load_dotenv")
+    def test_multi_user_env_overrides(self, _mock_dotenv, monkeypatch, tmp_path):
+        monkeypatch.setenv("ZIMBRA_URL", "https://z.test/service/soap")
+        monkeypatch.setenv("ZIMBRA_MULTI_USER", "true")
+        monkeypatch.setenv("ZIMBRA_PUBLIC_URL", "https://mcp.test/")
+        monkeypatch.setenv("ZIMBRA_HOST", "0.0.0.0")
+        monkeypatch.setenv("ZIMBRA_PORT", "9000")
+        monkeypatch.setenv("ZIMBRA_STATE_DIR", str(tmp_path))
+        monkeypatch.setenv("ZIMBRA_STORE_PASSWORDS", "false")
+        monkeypatch.setenv("ZIMBRA_ACCESS_TOKEN_TTL", "600")
+
+        cfg = ZimbraConfig.from_env()
+
+        assert cfg.public_url == "https://mcp.test"
+        assert cfg.host == "0.0.0.0"
+        assert cfg.port == 9000
+        assert cfg.state_dir == tmp_path.resolve()
+        assert cfg.store_passwords is False
+        assert cfg.access_token_ttl == 600
+
+    @patch("zimbra_mcp.config.load_dotenv")
+    def test_single_user_still_requires_credentials(self, _mock_dotenv, monkeypatch):
+        monkeypatch.setenv("ZIMBRA_URL", "https://z.test/service/soap")
+        monkeypatch.delenv("ZIMBRA_MULTI_USER", raising=False)
+        monkeypatch.delenv("ZIMBRA_USER", raising=False)
+        monkeypatch.delenv("ZIMBRA_PASSWORD", raising=False)
+
+        with pytest.raises(ValueError, match="ZIMBRA_USER"):
+            ZimbraConfig.from_env()
+
+    def test_multi_user_requires_public_url(self):
+        with pytest.raises(ValueError, match="ZIMBRA_PUBLIC_URL"):
+            ZimbraConfig(url="https://z.test/service/soap", user="", password="", multi_user=True)
+
+    def test_multi_user_public_url_http_refused_on_remote_host(self):
+        with pytest.raises(ValueError, match="plain HTTP"):
+            ZimbraConfig(
+                url="https://z.test/service/soap", user="", password="",
+                multi_user=True, public_url="http://mcp.test",
+            )
+
+    def test_multi_user_public_url_http_allowed_on_localhost(self):
+        cfg = ZimbraConfig(
+            url="https://z.test/service/soap", user="", password="",
+            multi_user=True, public_url="http://localhost:8000",
+        )
+        assert cfg.public_url == "http://localhost:8000"
+
+    def test_multi_user_invalid_port(self):
+        with pytest.raises(ValueError, match="ZIMBRA_PORT"):
+            ZimbraConfig(
+                url="https://z.test/service/soap", user="", password="",
+                multi_user=True, public_url="https://mcp.test", port=99999,
+            )
