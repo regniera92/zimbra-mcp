@@ -4,7 +4,7 @@ import logging
 from contextlib import asynccontextmanager
 from typing import AsyncIterator, cast
 
-from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions
+from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
 from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import AnyHttpUrl
@@ -117,6 +117,7 @@ def build_multi_user_server(config: ZimbraConfig) -> FastMCP:
             issuer_url=AnyHttpUrl(config.public_url or "http://localhost"),
             resource_server_url=AnyHttpUrl(f"{config.public_url}/mcp"),
             client_registration_options=ClientRegistrationOptions(enabled=True),
+            revocation_options=RevocationOptions(enabled=True),
             validate_token_resource=True,
         ),
         transport_security=TransportSecuritySettings(

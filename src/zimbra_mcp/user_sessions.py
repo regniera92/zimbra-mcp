@@ -2,6 +2,7 @@
 
 import functools
 import threading
+from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
 
@@ -63,6 +64,25 @@ class UserSessionRegistry:
             self._clients[subject] = client
             return client
 
+    def forget(self, subject: str) -> None:
+        """Discard a user's Zimbra session: sign out server-side and erase stored data.
+
+        Called on OAuth revocation (logout). Best effort: sends ``EndSession`` using the
+        cached client's token, or the stored session's token when no client is cached
+        (e.g. after a restart). The in-memory client and the encrypted stored session are
+        removed either way; failures to reach Zimbra are ignored.
+        """
+        with self._lock:
+            client = self._clients.pop(subject, None)
+            session = self._sessions.pop(subject, None)
+            if client is None and session is None:
+                session = self.state.load_user_session(subject)
+            self.state.delete_user_session(subject)
+        if client is not None:
+            client.logout()
+        elif session is not None and session.get("token"):
+            self._client_from_session(session).logout()
+
     def shutdown(self) -> None:
         with self._lock:
             for client in self._clients.values():
@@ -87,11 +107,13 @@ class UserSessionRegistry:
                 )
             session = stored
             self._sessions[subject] = session
+        return self._client_from_session(session, on_token=lambda token: self._persist_token(subject, token))
+
+    def _client_from_session(
+        self, session: dict[str, Any], on_token: Callable[[str], None] | None = None
+    ) -> ZimbraClient:
         user_config = replace(self.config, user=session["email"], password=session.get("password") or "")
-        client = ZimbraClient(
-            user_config,
-            on_token=lambda token: self._persist_token(subject, token),
-        )
+        client = ZimbraClient(user_config, on_token=on_token)
         if session.get("token"):
             client.attach_token(session["token"])
         return client

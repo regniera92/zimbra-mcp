@@ -117,6 +117,41 @@ class TestConnection:
         assert not c.is_connected
 
 
+class TestLogout:
+    def test_logout_sends_endsession_and_disconnects(self, connected_client):
+        request = MagicMock()
+        connected_client._comm.gen_request.return_value = request
+        connected_client._comm.send_request.return_value = _make_ok_response("EndSessionResponse", {})
+
+        connected_client.logout()
+
+        request.add_request.assert_called_once_with("EndSessionRequest", {}, "urn:zimbraAccount")
+        assert not connected_client.is_connected
+        assert connected_client._comm is None
+
+    def test_logout_uses_current_token(self, connected_client):
+        comm = connected_client._comm
+        comm.gen_request.return_value = MagicMock()
+        comm.send_request.return_value = _make_ok_response("EndSessionResponse", {})
+
+        connected_client.logout()
+
+        comm.gen_request.assert_called_once_with(token="fake-token")
+
+    def test_logout_swallows_errors_and_disconnects(self, connected_client):
+        connected_client._comm.gen_request.return_value = MagicMock()
+        connected_client._comm.send_request.side_effect = Exception("network down")
+
+        connected_client.logout()
+
+        assert not connected_client.is_connected
+
+    def test_logout_without_token_only_disconnects(self, config):
+        client = ZimbraClient(config)
+        client.logout()
+        assert not client.is_connected
+
+
 class TestTokenManagement:
     @patch("zimbra_mcp.client.Communication")
     def test_attach_token_skips_auth(self, mock_comm_cls, config):

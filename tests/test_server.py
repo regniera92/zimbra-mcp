@@ -45,3 +45,16 @@ class TestMultiUserTransportSecurity:
     def test_invalid_lists_fail_at_startup(self, tmp_path):
         with pytest.raises(ValueError, match="ZIMBRA_ALLOWED_ORIGINS"):
             build_multi_user_server(make_config(tmp_path, allowed_origins=["mcp.test"]))
+
+
+class TestRevocationEndpoint:
+    def test_revocation_options_are_enabled(self, tmp_path):
+        server = build_multi_user_server(make_config(tmp_path))
+        options = server.settings.auth.revocation_options
+        assert options is not None
+        assert options.enabled is True
+
+    def test_revoke_route_is_served(self, tmp_path):
+        server = build_multi_user_server(make_config(tmp_path))
+        paths = {getattr(route, "path", None) for route in server.streamable_http_app().routes}
+        assert "/revoke" in paths

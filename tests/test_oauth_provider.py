@@ -8,11 +8,18 @@ from mcp.server.auth.provider import AuthorizationParams
 from mcp.shared.auth import OAuthClientInformationFull
 from pydantic import AnyUrl
 
+from zimbra_mcp.client import ZimbraClient
 from zimbra_mcp.config import ZimbraConfig
 from zimbra_mcp.crypto import StateEncryption
 from zimbra_mcp.oauth_provider import ZimbraOAuthProvider
 from zimbra_mcp.state import StateStore
 from zimbra_mcp.user_sessions import UserSessionRegistry
+
+
+@pytest.fixture(autouse=True)
+def offline_logout(monkeypatch):
+    """Revoke now logs the user out on Zimbra; keep the test suite network-free."""
+    monkeypatch.setattr(ZimbraClient, "logout", lambda self: None)
 
 
 @pytest.fixture
@@ -227,3 +234,42 @@ class TestRevocation:
         await provider.revoke_token(refresh)
 
         assert state.load_refresh_token(tokens.refresh_token) is None
+
+    async def test_revoking_access_token_forgets_the_user_session(self, provider, state):
+        client, code = await authorized_code(provider)
+        tokens = await provider.exchange_authorization_code(client, code)
+        access = await provider.load_access_token(tokens.access_token)
+        assert state.load_user_session("user@test.com") is not None
+
+        await provider.revoke_token(access)
+
+        assert state.load_user_session("user@test.com") is None
+
+    async def test_revoking_refresh_token_forgets_the_user_session(self, provider, state):
+        client, code = await authorized_code(provider)
+        tokens = await provider.exchange_authorization_code(client, code)
+        refresh = await provider.load_refresh_token(client, tokens.refresh_token)
+
+        await provider.revoke_token(refresh)
+
+        assert state.load_user_session("user@test.com") is None
+
+    async def test_revoking_refresh_token_evicts_the_users_access_tokens(self, provider):
+        client, code = await authorized_code(provider)
+        tokens = await provider.exchange_authorization_code(client, code)
+        refresh = await provider.load_refresh_token(client, tokens.refresh_token)
+        assert await provider.load_access_token(tokens.access_token) is not None
+
+        await provider.revoke_token(refresh)
+
+        assert await provider.load_access_token(tokens.access_token) is None
+
+    async def test_revoking_token_without_subject_keeps_sessions(self, provider, state):
+        client, code = await authorized_code(provider)
+        tokens = await provider.exchange_authorization_code(client, code)
+        access = await provider.load_access_token(tokens.access_token)
+        access.subject = None
+
+        await provider.revoke_token(access)
+
+        assert state.load_user_session("user@test.com") is not None

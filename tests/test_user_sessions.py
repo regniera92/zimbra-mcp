@@ -6,6 +6,7 @@ from mcp.server.auth.middleware.auth_context import auth_context_var
 from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 from mcp.server.auth.provider import AccessToken
 
+from zimbra_mcp.client import ZimbraClient
 from zimbra_mcp.config import ZimbraConfig
 from zimbra_mcp.crypto import StateEncryption
 from zimbra_mcp.errors import ZimbraAuthError, ZimbraReauthRequiredError
@@ -112,6 +113,35 @@ class TestUserSessionRegistry:
         client = sign_in(registry)
         registry.shutdown()
         assert client.is_connected is False
+
+
+class TestForget:
+    def test_forget_deletes_session_and_logs_out_cached_client(self, registry, state, monkeypatch):
+        logged_out = []
+        monkeypatch.setattr(ZimbraClient, "logout", lambda self: logged_out.append(self.session_token))
+        sign_in(registry, token="tok-123")
+
+        registry.forget("user@test.com")
+
+        assert state.load_user_session("user@test.com") is None
+        assert logged_out == ["tok-123"]
+        with pytest.raises(ZimbraReauthRequiredError):
+            registry.client_for_subject("user@test.com")
+
+    def test_forget_logs_out_stored_session_when_no_client_cached(self, config, state, monkeypatch):
+        logged_out = []
+        monkeypatch.setattr(ZimbraClient, "logout", lambda self: logged_out.append(self.session_token))
+        sign_in(UserSessionRegistry(config, state), token="stored-tok")
+        restarted = UserSessionRegistry(config, state)
+
+        restarted.forget("user@test.com")
+
+        assert state.load_user_session("user@test.com") is None
+        assert logged_out == ["stored-tok"]
+
+    def test_forget_unknown_subject_is_noop(self, registry, monkeypatch):
+        monkeypatch.setattr(ZimbraClient, "logout", lambda self: None)
+        registry.forget("nobody@test.com")
 
 
 class TestPerUserClientProxy:

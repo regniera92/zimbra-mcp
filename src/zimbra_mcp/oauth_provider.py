@@ -11,6 +11,7 @@ import secrets
 import time
 from dataclasses import dataclass
 
+import anyio
 from mcp.server.auth.provider import (
     AccessToken,
     AuthorizationCode,
@@ -172,8 +173,19 @@ class ZimbraOAuthProvider:
         if isinstance(token, AccessToken):
             self._access_tokens.pop(token.token, None)
             self.state.delete_refresh_tokens(token.client_id, token.subject or "")
+            subject = token.subject
         else:
             self.state.delete_refresh_token(token.token)
+            subject = token.subject
+            stale = [
+                key
+                for key, value in self._access_tokens.items()
+                if value.client_id == token.client_id and value.subject == subject
+            ]
+            for key in stale:
+                self._access_tokens.pop(key, None)
+        if subject:
+            await anyio.to_thread.run_sync(self.registry.forget, subject)
 
     # --- Internals ---
 

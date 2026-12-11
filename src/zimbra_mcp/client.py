@@ -149,6 +149,23 @@ class ZimbraClient:
         self._comm = None
         self._token = None
 
+    def logout(self) -> None:
+        """Invalidate the current Zimbra session on the server, then close it locally.
+
+        Best effort: sends ``EndSessionRequest`` (urn:zimbraAccount) with the
+        current token so Zimbra drops the session, then always disconnects.
+        Failures (expired token, unreachable server) are ignored - the caller
+        is discarding the session regardless.
+        """
+        if self._token is None:
+            self.disconnect()
+            return
+        try:
+            self._send("EndSessionRequest", "urn:zimbraAccount", None)
+        except Exception:
+            pass
+        self.disconnect()
+
     @property
     def is_connected(self) -> bool:
         """Check if the client is connected."""

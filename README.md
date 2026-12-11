@@ -155,6 +155,11 @@ mid-completion); users enable them per chat. Token refresh is automatic afterwar
   `Origin` header is not in `ZIMBRA_ALLOWED_HOSTS` / `ZIMBRA_ALLOWED_ORIGINS` are rejected (421 /
   403). The defaults cover `ZIMBRA_PUBLIC_URL` and localhost; add entries when the server is
   reached under another name (extra vhost, direct IP) or when a browser-based MCP client calls it.
+- **Revoking a token is a full logout**: the `/revoke` endpoint (RFC 7009) deletes the user's
+  access and refresh tokens, erases the encrypted Zimbra session from the state database, and
+  sends a best-effort `EndSession` to Zimbra so the server-side session is invalidated too. The
+  Zimbra session is one per user, so revoking a token from any OAuth client signs that user out
+  of all of them; they sign in again through the browser at next use.
 
 ### Run with Docker
 
