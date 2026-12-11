@@ -1,0 +1,12 @@
+.git
+.env
+.venv
+.pytest_cache
+__pycache__
+*.py[cod]
+tests
+docker-compose.yml
+Dockerfile
+.dockerignore
+.release-readiness.yml
+AGENTS.md

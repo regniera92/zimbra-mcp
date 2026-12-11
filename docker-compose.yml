@@ -1,0 +1,24 @@
+services:
+  zimbra-mcp:
+    build: .
+    image: zimbra-mcp:latest
+    # Copy .env.example to .env first and set ZIMBRA_URL / ZIMBRA_PUBLIC_URL.
+    env_file:
+      - .env
+    environment:
+      # Forced for the containerized multi-user HTTP mode; do not set these in .env.
+      ZIMBRA_MULTI_USER: "true"
+      ZIMBRA_HOST: "0.0.0.0"
+      ZIMBRA_PORT: "8000"
+      ZIMBRA_STATE_DIR: /data
+    ports:
+      # Localhost only by default: put a TLS reverse proxy in front of the
+      # container. Use "8000:8000" to publish on every interface, or attach
+      # the service to the reverse proxy's Docker network instead.
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - zimbra-mcp-state:/data
+    restart: unless-stopped
+
+volumes:
+  zimbra-mcp-state:

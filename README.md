@@ -156,6 +156,19 @@ mid-completion); users enable them per chat. Token refresh is automatic afterwar
   403). The defaults cover `ZIMBRA_PUBLIC_URL` and localhost; add entries when the server is
   reached under another name (extra vhost, direct IP) or when a browser-based MCP client calls it.
 
+### Run with Docker
+
+```bash
+cp .env.example .env    # then set ZIMBRA_URL and ZIMBRA_PUBLIC_URL
+docker compose up -d --build
+```
+
+The compose file builds the image, forces multi-user HTTP mode on port 8000, and persists the
+encrypted state in the `zimbra-mcp-state` volume (`/data`). Everything else in `.env` is passed to
+the container. The port is published on `127.0.0.1` only by default: put a TLS reverse proxy in
+front of it (see the security notes), or change the mapping to `8000:8000` to expose it on every
+interface. A container health check hits `/health`.
+
 ## Available Tools
 
 ### Authentication
