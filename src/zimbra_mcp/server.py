@@ -6,6 +6,7 @@ from typing import AsyncIterator, cast
 
 from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions
 from mcp.server.fastmcp import FastMCP
+from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import AnyHttpUrl
 
 from zimbra_mcp.client import ZimbraClient
@@ -117,6 +118,11 @@ def build_multi_user_server(config: ZimbraConfig) -> FastMCP:
             resource_server_url=AnyHttpUrl(f"{config.public_url}/mcp"),
             client_registration_options=ClientRegistrationOptions(enabled=True),
             validate_token_resource=True,
+        ),
+        transport_security=TransportSecuritySettings(
+            enable_dns_rebinding_protection=True,
+            allowed_hosts=config.allowed_hosts,
+            allowed_origins=config.allowed_origins,
         ),
     )
 

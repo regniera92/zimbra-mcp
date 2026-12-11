@@ -30,6 +30,36 @@ def _env_int(name: str, default: int) -> int:
     return value
 
 
+def _env_list(name: str) -> list[str]:
+    raw = os.getenv(name)
+    if raw is None:
+        return []
+    return [item.strip() for item in raw.split(",") if item.strip()]
+
+
+def _validate_origins(name: str, origins: list[str]) -> None:
+    for origin in origins:
+        parts = urlsplit(origin)
+        if parts.scheme not in ("http", "https") or not parts.netloc:
+            raise ValueError(
+                f"{name} entries must be http(s) origins (https://host, http://host:port, "
+                f"or https://host:* for any port), got {origin!r}"
+            )
+
+
+def _validate_hosts(name: str, hosts: list[str]) -> None:
+    for host in hosts:
+        if "://" in host or "/" in host:
+            raise ValueError(
+                f"{name} entries must be hostnames or IPs without a scheme "
+                f"(mcp.example.com, 10.0.0.5:8000, or host:* for any port), got {host!r}"
+            )
+
+
+_LOCAL_HOSTS = ("127.0.0.1:*", "localhost:*", "[::1]:*")
+_LOCAL_ORIGINS = ("http://127.0.0.1:*", "http://localhost:*", "http://[::1]:*")
+
+
 @dataclass
 class ZimbraConfig:
     """Configuration for Zimbra connection."""
@@ -51,6 +81,8 @@ class ZimbraConfig:
     state_dir: Path | None = None
     store_passwords: bool = True
     access_token_ttl: int = 3600
+    allowed_origins: list[str] = field(default_factory=list)
+    allowed_hosts: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         parts = urlsplit(self.url)
@@ -63,6 +95,8 @@ class ZimbraConfig:
             )
         if self.download_dir is not None:
             self.download_dir = Path(self.download_dir).expanduser().resolve()
+        _validate_origins("ZIMBRA_ALLOWED_ORIGINS", self.allowed_origins)
+        _validate_hosts("ZIMBRA_ALLOWED_HOSTS", self.allowed_hosts)
         if self.multi_user:
             if not self.public_url:
                 raise ValueError("ZIMBRA_PUBLIC_URL not defined (required in multi-user mode)")
@@ -77,6 +111,16 @@ class ZimbraConfig:
                 )
             if not 0 < self.port < 65536:
                 raise ValueError(f"ZIMBRA_PORT must be a valid port, got {self.port}")
+            if not self.allowed_hosts:
+                netloc = public.netloc
+                hosts = [netloc]
+                if ":" not in netloc:
+                    hosts.append(f"{netloc}:*")
+                hosts += list(_LOCAL_HOSTS)
+                self.allowed_hosts = list(dict.fromkeys(hosts))
+            if not self.allowed_origins:
+                origins = [f"{public.scheme}://{public.netloc}", *_LOCAL_ORIGINS]
+                self.allowed_origins = list(dict.fromkeys(origins))
         if self.state_dir is not None:
             self.state_dir = Path(self.state_dir).expanduser().resolve()
 
@@ -127,4 +171,6 @@ class ZimbraConfig:
             state_dir=Path(state_dir) if state_dir else None,
             store_passwords=_env_flag("ZIMBRA_STORE_PASSWORDS", default=True),
             access_token_ttl=_env_int("ZIMBRA_ACCESS_TOKEN_TTL", 3600),
+            allowed_origins=_env_list("ZIMBRA_ALLOWED_ORIGINS"),
+            allowed_hosts=_env_list("ZIMBRA_ALLOWED_HOSTS"),
         )

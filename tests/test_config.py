@@ -235,3 +235,88 @@ class TestMultiUserConfig:
                 url="https://z.test/service/soap", user="", password="",
                 multi_user=True, public_url="https://mcp.test", port=99999,
             )
+
+
+class TestAllowedOriginsHosts:
+    @patch("zimbra_mcp.config.load_dotenv")
+    def test_from_env_parses_comma_separated_lists(self, _mock_dotenv, monkeypatch):
+        monkeypatch.setenv("ZIMBRA_URL", "https://z.test/service/soap")
+        monkeypatch.setenv("ZIMBRA_USER", "u")
+        monkeypatch.setenv("ZIMBRA_PASSWORD", "p")
+        monkeypatch.setenv("ZIMBRA_ALLOWED_ORIGINS", "https://owui.test, http://10.0.0.5:3000")
+        monkeypatch.setenv("ZIMBRA_ALLOWED_HOSTS", "mcp.test, 10.0.0.5:8000")
+
+        cfg = ZimbraConfig.from_env()
+
+        assert cfg.allowed_origins == ["https://owui.test", "http://10.0.0.5:3000"]
+        assert cfg.allowed_hosts == ["mcp.test", "10.0.0.5:8000"]
+
+    @patch("zimbra_mcp.config.load_dotenv")
+    def test_from_env_unset_lists_stay_empty(self, _mock_dotenv, monkeypatch):
+        monkeypatch.setenv("ZIMBRA_URL", "https://z.test/service/soap")
+        monkeypatch.setenv("ZIMBRA_USER", "u")
+        monkeypatch.setenv("ZIMBRA_PASSWORD", "p")
+        monkeypatch.delenv("ZIMBRA_ALLOWED_ORIGINS", raising=False)
+        monkeypatch.delenv("ZIMBRA_ALLOWED_HOSTS", raising=False)
+
+        cfg = ZimbraConfig.from_env()
+
+        assert cfg.allowed_origins == []
+        assert cfg.allowed_hosts == []
+
+    def test_origin_without_scheme_refused(self):
+        with pytest.raises(ValueError, match="ZIMBRA_ALLOWED_ORIGINS"):
+            ZimbraConfig(url="https://z.test", user="u", password="p", allowed_origins=["mcp.test"])
+
+    def test_origin_wrong_scheme_refused(self):
+        with pytest.raises(ValueError, match="ZIMBRA_ALLOWED_ORIGINS"):
+            ZimbraConfig(url="https://z.test", user="u", password="p", allowed_origins=["ftp://mcp.test"])
+
+    def test_origin_with_port_wildcard_accepted(self):
+        cfg = ZimbraConfig(
+            url="https://z.test", user="u", password="p", allowed_origins=["http://mcp.test:*"],
+        )
+        assert cfg.allowed_origins == ["http://mcp.test:*"]
+
+    def test_host_with_scheme_refused(self):
+        with pytest.raises(ValueError, match="ZIMBRA_ALLOWED_HOSTS"):
+            ZimbraConfig(url="https://z.test", user="u", password="p", allowed_hosts=["https://mcp.test"])
+
+    def test_host_with_path_refused(self):
+        with pytest.raises(ValueError, match="ZIMBRA_ALLOWED_HOSTS"):
+            ZimbraConfig(url="https://z.test", user="u", password="p", allowed_hosts=["mcp.test/mcp"])
+
+    def test_multi_user_defaults_derived_from_public_url(self):
+        cfg = ZimbraConfig(
+            url="https://z.test/service/soap", user="", password="",
+            multi_user=True, public_url="https://mcp.test",
+        )
+        assert "mcp.test" in cfg.allowed_hosts
+        assert "mcp.test:*" in cfg.allowed_hosts
+        assert "localhost:*" in cfg.allowed_hosts
+        assert "https://mcp.test" in cfg.allowed_origins
+        assert "http://localhost:*" in cfg.allowed_origins
+
+    def test_multi_user_defaults_with_public_port(self):
+        cfg = ZimbraConfig(
+            url="https://z.test/service/soap", user="", password="",
+            multi_user=True, public_url="http://localhost:8000",
+        )
+        assert "localhost:8000" in cfg.allowed_hosts
+        assert "localhost:*" in cfg.allowed_hosts
+        assert cfg.allowed_hosts.count("localhost:*") == 1
+        assert "http://localhost:8000" in cfg.allowed_origins
+
+    def test_multi_user_explicit_lists_replace_defaults(self):
+        cfg = ZimbraConfig(
+            url="https://z.test/service/soap", user="", password="",
+            multi_user=True, public_url="https://mcp.test",
+            allowed_hosts=["edge.test"], allowed_origins=["https://owui.test"],
+        )
+        assert cfg.allowed_hosts == ["edge.test"]
+        assert cfg.allowed_origins == ["https://owui.test"]
+
+    def test_single_user_keeps_lists_empty(self):
+        cfg = ZimbraConfig(url="https://z.test/service/soap", user="u", password="p")
+        assert cfg.allowed_origins == []
+        assert cfg.allowed_hosts == []

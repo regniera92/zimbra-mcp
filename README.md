@@ -46,7 +46,8 @@ ZIMBRA_ENABLE_SEND=false
 | `ZIMBRA_ALLOW_INSECURE_HTTP` | Accept a plain `http://` `ZIMBRA_URL` (credentials sent unencrypted) | `false` |
 
 Multi-user mode adds: `ZIMBRA_MULTI_USER`, `ZIMBRA_PUBLIC_URL`, `ZIMBRA_HOST`, `ZIMBRA_PORT`,
-`ZIMBRA_STATE_DIR`, `ZIMBRA_STATE_KEY`, `ZIMBRA_STORE_PASSWORDS`, `ZIMBRA_ACCESS_TOKEN_TTL`
+`ZIMBRA_STATE_DIR`, `ZIMBRA_STATE_KEY`, `ZIMBRA_STORE_PASSWORDS`, `ZIMBRA_ACCESS_TOKEN_TTL`,
+`ZIMBRA_ALLOWED_ORIGINS`, `ZIMBRA_ALLOWED_HOSTS`
 (see [Multi-user mode](#multi-user-mode-open-web-ui)).
 
 ## Usage
@@ -114,6 +115,8 @@ ZIMBRA_PORT=8000
 | `ZIMBRA_STATE_KEY` | Fernet key for the state database; generated into `ZIMBRA_STATE_DIR/key` (mode 0600) when unset | (auto) |
 | `ZIMBRA_STORE_PASSWORDS` | Keep the Zimbra password (encrypted) for silent re-authentication after session expiry | `true` |
 | `ZIMBRA_ACCESS_TOKEN_TTL` | OAuth access token lifetime in seconds | `3600` |
+| `ZIMBRA_ALLOWED_ORIGINS` | Comma-separated `Origin` header values allowed to call `/mcp` from a browser (FQDN or IP, e.g. `https://owui.example.com` or `http://10.0.0.5:3000`; a trailing `:*` matches any port). Server-to-server calls from the Open Web UI backend send no `Origin` and are unaffected | the `ZIMBRA_PUBLIC_URL` origin, plus localhost |
+| `ZIMBRA_ALLOWED_HOSTS` | Comma-separated `Host` header values allowed (FQDN or IP, optional port, `:*` wildcard for any port) | the `ZIMBRA_PUBLIC_URL` host, plus localhost |
 
 `ZIMBRA_USER` and `ZIMBRA_PASSWORD` are not used in this mode. The safety flags
 (`ZIMBRA_ENABLE_SEND`, `ZIMBRA_ENABLE_HARD_DELETE`, `ZIMBRA_ENABLE_FILTERS`,
@@ -148,6 +151,10 @@ mid-completion); users enable them per chat. Token refresh is automatic afterwar
   in multi-user mode for that reason.
 - Each user's tools run against their own Zimbra session; Zimbra itself enforces what that account
   may read or change.
+- **Host/Origin validation** (DNS-rebinding protection) is on for `/mcp`: requests whose `Host` or
+  `Origin` header is not in `ZIMBRA_ALLOWED_HOSTS` / `ZIMBRA_ALLOWED_ORIGINS` are rejected (421 /
+  403). The defaults cover `ZIMBRA_PUBLIC_URL` and localhost; add entries when the server is
+  reached under another name (extra vhost, direct IP) or when a browser-based MCP client calls it.
 
 ## Available Tools
 
