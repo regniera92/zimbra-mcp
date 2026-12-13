@@ -130,7 +130,8 @@ is built from it).
 
 1. **Admin > Settings > Integrations > Tools**: click **+** and choose **MCP**.
 2. **Type**: MCP (Streamable HTTP). **URL**: the server's endpoint, e.g.
-   `https://zimbra-mcp.example.com/mcp` (or `http://host.docker.internal:8000/mcp` from Docker).
+   `https://zimbra-mcp.example.com/mcp`, or `http://localhost:8000/mcp` with the compose file
+   below (Open WebUI runs on the host network, so `localhost` reaches the published port).
 3. **Auth**: OAuth 2.1 (dynamic client registration). Click **Register Client**, then **Save**.
 4. Users enable the tool from the **+** menu in a chat; the first enablement opens the Zimbra
    login page. The granted access is stored against their Open Web UI account only.
@@ -164,7 +165,7 @@ mid-completion); users enable them per chat. Token refresh is automatic afterwar
 ### Run with Docker
 
 ```bash
-cp .env.example .env    # then set ZIMBRA_URL and ZIMBRA_PUBLIC_URL
+cp .env.example .env    # then set ZIMBRA_URL; WEBUI_SECRET_KEY is required
 docker compose up -d --build
 ```
 
@@ -173,6 +174,26 @@ encrypted state in the `zimbra-mcp-state` volume (`/data`). Everything else in `
 the container. The port is published on `127.0.0.1` only by default: put a TLS reverse proxy in
 front of it (see the security notes), or change the mapping to `8000:8000` to expose it on every
 interface. A container health check hits `/health`.
+
+#### With Open WebUI in the same compose
+
+The compose file also defines an `open-webui` service, built from the Open WebUI checkout at
+`../openwebui` (slim image: no torch/RAG baked in; drop the `USE_SLIM` build arg for the full
+image). It needs a one-time build.
+
+The two services are wired so the OAuth flow works on a single machine without TLS:
+
+- Open WebUI runs with `network_mode: host` and serves on `http://localhost:8080`.
+- Set `ZIMBRA_PUBLIC_URL=http://localhost:8000` in `.env` (plain HTTP is only accepted for
+  localhost). The OAuth endpoints advertised by the server are built from it, and both the
+  browsers and the Open WebUI backend (host network) can reach it.
+- Set `WEBUI_SECRET_KEY` (stable, required: OAuth tokens cannot be decrypted after a restart
+  without it) and `WEBUI_URL` (defaults to `http://localhost:8080`).
+- Point Open WebUI at a model backend with `OLLAMA_BASE_URL` / `OPENAI_API_BASE_URL` /
+  `OPENAI_API_KEY` in `.env`; no model service is started for it.
+
+Then add the server in Open WebUI as described in [Open Web UI setup](#open-web-ui-setup), with
+the URL `http://localhost:8000/mcp`.
 
 ## Available Tools
 

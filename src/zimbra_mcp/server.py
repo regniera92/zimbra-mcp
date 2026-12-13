@@ -1,8 +1,10 @@
 """MCP Server for Zimbra."""
 
+from __future__ import annotations
+
 import logging
 from contextlib import asynccontextmanager
-from typing import AsyncIterator, cast
+from typing import TYPE_CHECKING, AsyncIterator, cast
 
 from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
 from mcp.server.fastmcp import FastMCP
@@ -20,6 +22,10 @@ from zimbra_mcp.tools import (
     register_filter_tools,
     register_tag_tools,
 )
+
+if TYPE_CHECKING:
+    from zimbra_mcp.state import StateStore
+    from zimbra_mcp.user_sessions import UserSessionRegistry
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -78,11 +84,17 @@ mcp = FastMCP(
 )
 
 
-def build_multi_user_server(config: ZimbraConfig) -> FastMCP:
+def build_multi_user_server(config: ZimbraConfig) -> tuple[FastMCP, StateStore, UserSessionRegistry]:
     """Build the multi-user server: Streamable HTTP, OAuth 2.1, per-user sessions.
 
     Each Open Web UI user signs in through the Zimbra login page; tool calls
     then run against that user's own Zimbra session.
+
+    Returns the server together with the process-level state store and session
+    registry. The streamable HTTP session manager runs the server lifespan once
+    per MCP session (including idle timeouts and crashes), so nothing shared
+    between sessions may be torn down there: the caller closes them at process
+    exit (see run_multi_user).
     """
     from zimbra_mcp.crypto import load_or_create_encryption
     from zimbra_mcp.login import register_login_routes
@@ -98,20 +110,9 @@ def build_multi_user_server(config: ZimbraConfig) -> FastMCP:
     registry = UserSessionRegistry(config, state)
     provider = ZimbraOAuthProvider(config, state, registry, access_token_ttl=config.access_token_ttl)
 
-    @asynccontextmanager
-    async def multi_user_lifespan(mcp: FastMCP) -> AsyncIterator[dict]:
-        logger.info("Starting multi-user Zimbra MCP server...")
-        try:
-            yield {}
-        finally:
-            registry.shutdown()
-            state.close()
-            logger.info("Multi-user Zimbra MCP server stopped")
-
     server = FastMCP(
         "zimbra-mcp",
         instructions=_MULTI_USER_INSTRUCTIONS,
-        lifespan=multi_user_lifespan,
         auth_server_provider=provider,
         auth=AuthSettings(
             issuer_url=AnyHttpUrl(config.public_url or "http://localhost"),
@@ -138,16 +139,20 @@ def build_multi_user_server(config: ZimbraConfig) -> FastMCP:
     register_login_routes(server, provider, config, registry)
     logger.info("Tools registered for multi-user mode: emails, tags, calendar, contacts, auth, filters")
 
-    return server
+    return server, state, registry
 
 
 def run_multi_user(config: ZimbraConfig) -> None:
     """Serve the multi-user MCP server over Streamable HTTP."""
     import uvicorn
 
-    server = build_multi_user_server(config)
+    server, state, registry = build_multi_user_server(config)
     logger.info(f"Serving multi-user MCP server on {config.host}:{config.port} (public URL {config.public_url})")
-    uvicorn.run(server.streamable_http_app(), host=config.host, port=config.port)
+    try:
+        uvicorn.run(server.streamable_http_app(), host=config.host, port=config.port)
+    finally:
+        registry.shutdown()
+        state.close()
 
 
 def main() -> None:
