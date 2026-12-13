@@ -93,3 +93,7 @@ cython_debug/
 # OS
 .DS_Store
 Thumbs.db
+
+# Local-only real fleet definitions for the synology-mcp dev service
+# (contains real NAS hostnames — never commit; see synology-fleet.example.json)
+synology-fleet.dev.json

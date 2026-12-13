@@ -3,6 +3,8 @@ services:
     build: .
     image: zimbra-mcp:latest
     # Copy .env.example to .env first and set ZIMBRA_URL / ZIMBRA_PUBLIC_URL.
+    # For the local Open WebUI combo below, ZIMBRA_PUBLIC_URL must be
+    # http://localhost:8000 (plain HTTP is only accepted for localhost).
     env_file:
       - .env
     environment:
@@ -20,5 +22,99 @@ services:
       - zimbra-mcp-state:/data
     restart: unless-stopped
 
+  # Synology MCP (sibling repo ../mcp-server-synology, multi-user branch) in
+  # the same OAuth multi-user mode: each Open Web UI user signs in with their
+  # OWN DSM account at the browser login page; every tool call runs in that
+  # caller's DSM session and the audit trail attributes it.
+  #
+  # Published on 8766, not 8765: 8765 is this machine's app-default and
+  # something local already holds it — change both mappings together if yours
+  # differs (the host port AND MCP_PUBLIC_URL must agree; it is the OAuth
+  # issuer base and must be reachable from the browsers AND the OWUI backend,
+  # which both live on this host — plain http:// is accepted for localhost).
+  #
+  # Register it in Open Web UI once: Admin > Settings > Integrations > Tools
+  # > + MCP, type "MCP (Streamable HTTP)", URL http://localhost:8766/mcp,
+  # Auth "OAuth 2.1", then Register Client + Save (same steps as zimbra-mcp).
+  synology-mcp:
+    build:
+      context: ../mcp-server-synology
+    image: mcp-server-synology:local-dev
+    environment:
+      MCP_HTTP: "true"
+      MCP_HTTP_HOST: "0.0.0.0"
+      MCP_HTTP_PORT: "8765"
+      MCP_HTTP_PATH: "/mcp"
+      MCP_MULTI_USER: "true"
+      MCP_PUBLIC_URL: ${SYNOLOGY_MCP_PUBLIC_URL:-http://localhost:8766}
+      XDG_CONFIG_HOME: /home/mcpuser/.config
+      VERIFY_SSL: "true"
+      DEBUG: "false"
+      LOG_LEVEL: "INFO"
+      ENABLE_XIAOZHI: "false"
+      # Dev default: no password-at-rest (each restart re-asks at /login,
+      # device tokens keep 2FA skipped). For silent re-login set
+      # MCP_STORE_PASSWORDS=true AND supply MCP_STATE_KEY from a secret
+      # source — the server warns loudly otherwise.
+      # MCP_STORE_PASSWORDS: "true"
+      # MCP_STATE_KEY: ${SYNOLOGY_STATE_KEY:-}
+    ports:
+      - "127.0.0.1:8766:8765"
+    volumes:
+      # Encrypted state (SQLite + generated Fernet key, 0700/0600 enforced).
+      - synology-mcp-state:/home/mcpuser/.local/state/synology-mcp
+      # Audit trail survives rebuilds (destructive calls fail closed when it
+      # cannot be written).
+      - synology-mcp-logs:/app/logs
+      # Fleet definitions (host/url + verify_ssl per NAS). Multi-user mode
+      # IGNORES any password/otp_code/device_id fields in it. The default is
+      # the placeholder example — logins fail per-NAS until you edit it. For
+      # real use: copy synology-fleet.example.json to an untracked file
+      # (synology-fleet.dev.json is gitignored), put your NAS in it, and set
+      # SYNOLOGY_FLEET_SETTINGS in .env (or your standard
+      # ~/.config/synology-mcp/settings.json, which must stay 0600, owner=you).
+      - ${SYNOLOGY_FLEET_SETTINGS:-./synology-fleet.example.json}:/home/mcpuser/.config/synology-mcp/settings.json:ro
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  open-webui:
+    build:
+      context: ../openwebui
+      dockerfile: Dockerfile
+      args:
+        # Slim image: no torch / RAG / whisper baked in, enough to test the
+        # MCP (OAuth) integration. Remove this arg for the full image.
+        USE_SLIM: "true"
+    image: open-webui:slim
+    # Host networking: the OAuth endpoints advertised by zimbra-mcp are built
+    # from ZIMBRA_PUBLIC_URL, which must be reachable from both the browsers
+    # and the Open WebUI backend. Plain HTTP is only allowed for localhost,
+    # so Open WebUI shares the host network namespace (serves on
+    # http://localhost:8080) and reaches zimbra-mcp at the published
+    # 127.0.0.1:8000. No ports: mapping is possible in this mode.
+    network_mode: host
+    environment:
+      # Stable key, required: OAuth tokens cannot be decrypted after a restart
+      # without it. Generate one: python3 -c "import secrets; print(secrets.token_hex(32))"
+      WEBUI_SECRET_KEY: ${WEBUI_SECRET_KEY:?set WEBUI_SECRET_KEY in .env}
+      # Address users reach Open WebUI at; the OAuth redirect URI is built from it.
+      WEBUI_URL: ${WEBUI_URL:-http://localhost:8080}
+      # Model backend, whichever source you use, set in .env (no service is
+      # started for it).
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://localhost:11434}
+      OPENAI_API_BASE_URL: ${OPENAI_API_BASE_URL:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    volumes:
+      - open-webui-data:/app/backend/data
+    depends_on:
+      - zimbra-mcp
+    restart: unless-stopped
+
 volumes:
   zimbra-mcp-state:
+  open-webui-data:
+  synology-mcp-state:
+  synology-mcp-logs:

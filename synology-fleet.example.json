@@ -1,0 +1,10 @@
+{
+  "synology": {
+    "nas1": {
+      "host": "YOUR-NAS.example.com",
+      "port": 5001,
+      "verify_ssl": true,
+      "note": "PLACEHOLDER - copy this file to synology-fleet.dev.json (gitignored) or edit in place, then set SYNOLOGY_FLEET_SETTINGS in .env. Put your real NAS host/port here (or \"url\": \"https://...\" instead of host/port; verify_ssl false only for a self-signed cert you accept). Multi-user mode IGNORES password/otp_code/device_id fields - accounts come from the browser sign-in."
+    }
+  }
+}
